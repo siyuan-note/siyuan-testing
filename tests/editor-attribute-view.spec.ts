@@ -2774,7 +2774,7 @@ test.describe("attribute views", () => {
         await setNumberFormat(page, rendered.header, "USD");
         await expect.poll(readNumberState, {timeout: 30000}).toMatchObject({format: "USD"});
         rendered = await reloadNumberCells();
-        await expect(rendered.negativeCell.locator(".av__celltext")).toHaveText("$-1,234,567.13");
+        await expect(rendered.negativeCell.locator(".av__celltext")).toHaveText("-$1,234,567.13");
         await expect(rendered.zeroCell.locator(".av__celltext")).toHaveText("$0.00");
 
         await editCell(page, rendered.negativeCell, "");
