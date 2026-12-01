@@ -219,9 +219,9 @@ test.describe("global search", () => {
 
         await withKeywordSearch(page, async (search) => {
             await submitSearch(page, search, oldMarker);
-            const result = search.results.locator(`[data-root-id="${document.docID}"]`).first();
-            await expect(result).toBeVisible();
-            await result.click();
+            const results = search.results.locator(`[data-root-id="${document.docID}"]`);
+            await expect(results.first()).toBeVisible();
+            await results.first().click();
             await search.dialog.locator("#searchReplace").click();
             const replaceInput = search.dialog.locator("#replaceInput");
             await expect(replaceInput).toBeVisible();
@@ -240,12 +240,12 @@ test.describe("global search", () => {
                     return false;
                 }
             });
-            const refreshed = runAndWaitForSearch(page, search,
-                request => request.query === oldMarker && request.method === 0,
-                () => search.dialog.locator("#replaceBtn").click());
+            await search.dialog.locator("#replaceBtn").click();
             const replaceResult = await (await replaceResponse).json();
             expect(replaceResult.code).toBe(0);
-            expect((await refreshed).data.blocks.some(block => block.rootID === document.docID)).toBe(false);
+            // 展开替换区也会发起相同查询，以替换后仍打开的结果区为准。
+            await expect(results).toHaveCount(0, {timeout: 30000});
+            await expect(search.input).toHaveValue(oldMarker);
         });
 
         await expectSearchIndex(siyuanAPI, newMarker, document.docID);
