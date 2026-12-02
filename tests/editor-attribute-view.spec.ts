@@ -768,12 +768,16 @@ const deleteSelectOption = async (page: Page, panel: Locator, name: string) => {
 
 const fillDateEndpoint = async (input: Locator, value: string) => {
     const [date, time] = value.split("T");
+    await input.focus();
     await input.fill(date);
+    await expect(input).toHaveValue(date);
     if (time !== undefined) {
         const endpoint = input.locator('xpath=ancestor::label[contains(@class, "date-picker__endpoint")][1]');
         const timeInput = endpoint.locator('[data-date-picker-part="time"]');
         await expect(timeInput).toBeVisible();
+        await timeInput.focus();
         await timeInput.fill(time);
+        await expect(timeInput).toHaveValue(time);
     }
 };
 
