@@ -280,6 +280,15 @@ test("plain text: formatting, splitting, and merging preserve the long run", asy
     const run = "1".repeat(100);
     const text = "test " + run + " ordinary words";
     const {editor, docID} = await createTestDocument("Long Text Formatting E2E", text);
+    const halves = ["test " + "1".repeat(50), "1".repeat(50) + " ordinary words"];
+    interface ISyNode {
+        Type: string;
+        Data?: string;
+        Children?: ISyNode[];
+    }
+    const nodeText = (node: ISyNode): string => (node.Data ?? "") + (node.Children ?? []).map(nodeText).join("");
+    const persistedParagraphs = async () => (await siyuanAPI.readDocument<ISyNode>(docID)).Children
+        ?.filter(node => node.Type === "NodeParagraph").map(nodeText);
     const paragraphs = editor.locator(':scope > [data-type="NodeParagraph"] [contenteditable="true"]');
     await textRange(paragraphs.first(), 5, 105);
     await page.keyboard.press("ControlOrMeta+B");
@@ -290,18 +299,19 @@ test("plain text: formatting, splitting, and merging preserve the long run", asy
     await textRange(paragraphs.first(), 55);
     await page.keyboard.press("Enter");
     await expect(paragraphs).toHaveCount(2);
-    await expect(paragraphs.nth(0)).toHaveText("test " + "1".repeat(50));
-    await expect(paragraphs.nth(1)).toHaveText("1".repeat(50) + " ordinary words");
+    await expect(paragraphs).toHaveText(halves);
+    // 先确认分段落盘，避免合并后的轮询误认撤销加粗时保存的同一段内容。
+    await expect.poll(persistedParagraphs).toEqual(halves);
     await page.keyboard.press("Backspace");
     await expect(paragraphs).toHaveCount(1);
     await expect(paragraphs.first()).toHaveText(text);
-    await expect.poll(async () => JSON.stringify(await siyuanAPI.readDocument(docID))).toContain(JSON.stringify(text));
+    await expect.poll(persistedParagraphs).toEqual([text]);
     const saved = JSON.stringify(await siyuanAPI.readDocument(docID));
     expect(saved).not.toContain("data-inline-wrap");
     expect(saved).not.toContain("\u200b");
     await page.reload();
     const reloaded = await getDocumentEditor(page, docID);
-    await expect(reloaded.locator('[data-type="NodeParagraph"] [contenteditable="true"]').first()).toHaveText(text);
+    await expect(reloaded.locator(':scope > [data-type="NodeParagraph"] [contenteditable="true"]')).toHaveText([text]);
 });
 
 test("code blocks keep their own wrapping and source text", async ({createTestDocument, siyuanAPI}) => {
