@@ -1,6 +1,6 @@
 import {ElementHandle, JSHandle, Locator, Page} from "@playwright/test";
 import {expect, test} from "./fixtures";
-import {PRIMARY_MODIFIER, REDO_SHORTCUT, UNDO_SHORTCUT} from "./helpers/keyboard";
+import {REDO_SHORTCUT, UNDO_SHORTCUT} from "./helpers/keyboard";
 import {getDocumentEditor} from "./helpers/testNotebook";
 import {openWorkspace, showFileTree} from "./helpers/runtime";
 
@@ -40,6 +40,14 @@ const finishBlockMoveAfter = async (session: Awaited<ReturnType<typeof startBloc
     await target.dispatchEvent("drop", {dataTransfer: session.dataTransfer});
     await session.endTarget.dispatchEvent("dragend", {dataTransfer: session.dataTransfer});
     await session.dataTransfer.dispose();
+};
+
+const getEditorTab = async (page: Page, editor: Locator) => {
+    const tabID = await editor.locator(
+        "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' protyle ')][1]",
+    ).getAttribute("data-id");
+    expect(tabID).toBeTruthy();
+    return page.locator(`li[data-type="tab-header"][data-id="${tabID}"]`);
 };
 
 const revealDocument = async (page: Page, notebookID: string, docID: string) => {
@@ -106,8 +114,7 @@ test("moves a block across documents and broadcasts undo and redo", async ({
         let destinationObserver = await getDocumentEditor(destinationPage, destination.docID);
 
         const destinationEditor = destination.editor;
-        const destinationTab = page.locator('li[data-type="tab-header"] .item__text')
-            .filter({hasText: destination.title}).locator("xpath=..");
+        const destinationTab = await getEditorTab(page, destinationEditor);
         await expect(destinationTab).toBeVisible();
         const revealedSource = await revealDocument(
             page,
@@ -116,15 +123,20 @@ test("moves a block across documents and broadcasts undo and redo", async ({
         );
         const sourceItem = revealedSource.documentItem;
         restoreFileTree = revealedSource.restoreFileTree;
-        await sourceItem.locator(":scope > .b3-list-item__text").click({
-            modifiers: ["Alt", PRIMARY_MODIFIER],
+        // 打开源文档是拖拽前置条件。直接在文档标题上触发对应的点击事件，不依赖指针位置或键盘状态。
+        const reuseCurrentTab = await page.evaluate(() => window.siyuan.config.fileTree.openFilesUseCurrentTab);
+        await sourceItem.locator(":scope > .b3-list-item__text").dispatchEvent("click", {
+            button: 0,
+            altKey: reuseCurrentTab,
+            metaKey: reuseCurrentTab && process.platform === "darwin",
+            ctrlKey: reuseCurrentTab && process.platform !== "darwin",
         });
-        sourceTab = page.locator('li[data-type="tab-header"] .item__text')
-            .filter({hasText: sourceTitle}).locator("xpath=..");
-        await expect(sourceTab).toBeVisible({timeout: 30000});
-        await restoreFileTree();
-        await sourceTab.click({force: true});
         const sourceEditor = await getDocumentEditor(page, sourceID);
+        sourceTab = await getEditorTab(page, sourceEditor);
+        await expect(sourceTab).toBeVisible();
+        await restoreFileTree();
+        restoreFileTree = undefined;
+        await expect(destinationTab).toBeVisible();
         const sourceBlock = sourceEditor.locator(':scope > [data-type="NodeParagraph"]')
             .filter({hasText: "Block moving across documents"});
         const sourceStay = sourceEditor.locator(':scope > [data-type="NodeParagraph"]')

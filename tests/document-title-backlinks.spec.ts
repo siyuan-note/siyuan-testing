@@ -37,8 +37,20 @@ const openBacklinkDock = async (page: Page) => {
 const expandSource = async (panel: Locator, id: string, referenceID: string) => {
     const row = panel.locator(`.backlinkList li[data-treetype="backlink"][data-node-id="${id}"]`);
     await expect(row).toBeVisible({timeout: 15000});
-    const preview = panel.locator(`.protyle-wysiwyg [data-node-id="${referenceID}"]`);
-    if (!await preview.isVisible()) await row.click();
+    const arrow = row.locator(":scope > .b3-list-item__toggle > .b3-list-item__arrow");
+    // 自动展开也会异步加载。读取箭头状态后在同一次 DOM 操作中展开，避免把刚打开的预览折叠。
+    await expect.poll(() => arrow.evaluate(element => {
+        if (element.classList.contains("b3-list-item__arrow--open")) {
+            return true;
+        }
+        if (!element.hasAttribute("disabled")) {
+            element.parentElement!.click();
+        }
+        return false;
+    }), {message: "waiting for the backlink source to expand", timeout: 15000}).toBe(true);
+    const preview = panel.locator(
+        `.backlinkList__item[data-node-id="${id}"] .protyle-wysiwyg [data-node-id="${referenceID}"]`,
+    );
     await expect(preview).toBeVisible({timeout: 15000});
     return {row, preview};
 };
