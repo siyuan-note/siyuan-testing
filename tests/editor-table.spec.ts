@@ -1092,15 +1092,29 @@ test.describe("table editing", () => {
         const tableBox = await table.locator("table").boundingBox();
         expect(addRowControlBox).not.toBeNull();
         expect(tableBox).not.toBeNull();
-        expect(addRowControlBox!.width).toBeCloseTo(tableBox!.width, 0);
-        expect(addRowControlBox!.height).toBeCloseTo(16, 0);
+        const visibleGrid = await table.locator("table").evaluate(el => {
+            const scroller = el.parentElement!;
+            const b = scroller.getBoundingClientRect();
+            const left = b.left + scroller.clientLeft;
+            const top = b.top + scroller.clientTop;
+            const sections = Array.from(el.querySelectorAll(":scope > thead, :scope > tbody, :scope > tfoot"))
+                .map(section => section.getBoundingClientRect()).filter(rect => rect.height > 0);
+            return {left: Math.max(left, Math.min(...sections.map(rect => rect.left))),
+                top: Math.max(top, Math.min(...sections.map(rect => rect.top))),
+                right: Math.min(left + scroller.clientWidth, Math.max(...sections.map(rect => rect.right))),
+                bottom: Math.min(top + scroller.clientHeight, Math.max(...sections.map(rect => rect.bottom)))};
+        });
+        expect(addRowControlBox!.width).toBeCloseTo(visibleGrid.right - visibleGrid.left, 0);
+        expect(addRowControlBox!.height).toBeCloseTo(10, 0);
+        expect(addRowControlBox!.y + addRowControlBox!.height).toBeCloseTo(visibleGrid.bottom, 0);
 
         await hoverTableControl(page, bodyCell, "add-column");
         const addColumnControl = getVisibleTableControl(page, "add-column");
         const addColumnControlBox = await addColumnControl.boundingBox();
         expect(addColumnControlBox).not.toBeNull();
-        expect(addColumnControlBox!.width).toBeCloseTo(16, 0);
-        expect(addColumnControlBox!.height).toBeCloseTo(tableBox!.height, 0);
+        expect(addColumnControlBox!.width).toBeCloseTo(10, 0);
+        expect(addColumnControlBox!.height).toBeCloseTo(visibleGrid.bottom - visibleGrid.top, 0);
+        expect(addColumnControlBox!.x + addColumnControlBox!.width).toBeCloseTo(visibleGrid.right, 0);
 
         // 触发显示手柄的表格边缘与手柄之间有间隙，滚轮必须实际命中手柄。
         await addColumnControl.hover();
@@ -1116,6 +1130,51 @@ test.describe("table editing", () => {
         await page.mouse.wheel(0, 240);
         await expect.poll(() => content.evaluate(element => element.scrollTop))
             .toBeGreaterThan(scrollState.scrollTop);
+    });
+
+    test("keeps the first line below the table editable when add-row is visible", async ({
+        createTestDocument,
+        page,
+    }) => {
+        const text = "TEST PARAGRAPH FIRST LINE: ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        const {editor} = await createTestDocument("Table Add Row Paragraph Hit E2E", [
+            "| Heading One | Heading Two |",
+            "| --- | ---: |",
+            "| Alpha 0 | Beta 0 |",
+            "| Alpha 1 | Beta 1 |",
+            "",
+            text,
+        ].join("\n"));
+        const table = editor.locator(':scope > [data-type="NodeTable"] table');
+        const bodyRows = table.locator("tbody tr");
+        const paragraph = editor.locator(':scope > [data-type="NodeParagraph"]');
+        await expect(paragraph).toHaveCount(1);
+        await expect(bodyRows).toHaveCount(2);
+        const editable = paragraph.locator('[contenteditable="true"]');
+        await expect(editable).toHaveText(text);
+        await hoverTableControl(page, bodyRows.first().locator("td").first(), "add-row");
+        const hitPoint = await editable.evaluate(element => {
+            const textNode = element.firstChild;
+            if (!textNode || textNode.nodeType !== Node.TEXT_NODE) {
+                throw new Error("Expected a plain-text paragraph");
+            }
+            const range = document.createRange();
+            range.setStart(textNode, 7);
+            range.setEnd(textNode, 8);
+            const rect = range.getBoundingClientRect();
+            return {x: rect.left + rect.width / 2, y: rect.top + 1};
+        });
+
+        // 从悬浮条已经显示的状态开始，点击首行上缘也应落在正文里。
+        await page.mouse.click(hitPoint.x, hitPoint.y);
+        await expect(bodyRows).toHaveCount(2);
+        await expect.poll(() => editable.evaluate(element => {
+            const selection = getSelection();
+            return !!selection?.isCollapsed && element.contains(selection.anchorNode);
+        })).toBe(true);
+        await page.keyboard.insertText("xyzQA");
+        await expect(editable).toContainText("xyzQA");
+        await expect(bodyRows).toHaveCount(2);
     });
 
     test("uses consistent small corners for tables and table controls", async ({
