@@ -1051,7 +1051,7 @@ test.describe("table editing", () => {
         await expect(table.locator("thead th")).toHaveText(["Quantity", "Item"]);
     });
 
-    test("uses slim table controls without blocking editor scrolling", async ({
+    test("keeps table add controls outside the table without blocking editor scrolling", async ({
         createTestDocument,
         page,
     }) => {
@@ -1089,32 +1089,43 @@ test.describe("table editing", () => {
 
         await hoverTableControl(page, bodyCell, "add-row");
         const addRowControlBox = await getVisibleTableControl(page, "add-row").boundingBox();
-        const tableBox = await table.locator("table").boundingBox();
         expect(addRowControlBox).not.toBeNull();
-        expect(tableBox).not.toBeNull();
-        const visibleGrid = await table.locator("table").evaluate(el => {
-            const scroller = el.parentElement!;
-            const b = scroller.getBoundingClientRect();
-            const left = b.left + scroller.clientLeft;
-            const top = b.top + scroller.clientTop;
-            const sections = Array.from(el.querySelectorAll(":scope > thead, :scope > tbody, :scope > tfoot"))
-                .map(section => section.getBoundingClientRect()).filter(rect => rect.height > 0);
-            return {left: Math.max(left, Math.min(...sections.map(rect => rect.left))),
-                top: Math.max(top, Math.min(...sections.map(rect => rect.top))),
-                right: Math.min(left + scroller.clientWidth, Math.max(...sections.map(rect => rect.right))),
-                bottom: Math.min(top + scroller.clientHeight, Math.max(...sections.map(rect => rect.bottom)))};
+        const {visibleTable, rowEdge, columnEdge} = await table.locator("table").evaluate(element => {
+            const tableBounds = element.getBoundingClientRect();
+            const scrollerBounds = element.parentElement!.getBoundingClientRect();
+            const editorBounds = element.closest(".protyle-content")!.getBoundingClientRect();
+            const visible = {
+                left: Math.max(tableBounds.left, scrollerBounds.left, editorBounds.left),
+                top: Math.max(tableBounds.top, scrollerBounds.top, editorBounds.top),
+                right: Math.min(tableBounds.right, scrollerBounds.right, editorBounds.right),
+                bottom: Math.min(tableBounds.bottom, scrollerBounds.bottom, editorBounds.bottom),
+            };
+            return {
+                visibleTable: visible,
+                rowEdge: Math.max(tableBounds.bottom, scrollerBounds.bottom),
+                columnEdge: Math.min(visible.right, element.querySelector(":scope > thead")!.getBoundingClientRect().right),
+            };
         });
-        expect(addRowControlBox!.width).toBeCloseTo(visibleGrid.right - visibleGrid.left, 0);
-        expect(addRowControlBox!.height).toBeCloseTo(10, 0);
-        expect(addRowControlBox!.y + addRowControlBox!.height).toBeCloseTo(visibleGrid.bottom, 0);
+        const addControlThickness = 16;
+        const addControlGap = 2;
+        const halfThickness = addControlThickness / 2;
+        // 浮动条的中心定位取整，元素边缘仍可能落在半个像素上。
+        expect(addRowControlBox!.x + addRowControlBox!.width / 2)
+            .toBeCloseTo(Math.round((visibleTable.left + visibleTable.right) / 2), 1);
+        expect(addRowControlBox!.width).toBeCloseTo(visibleTable.right - visibleTable.left, 0);
+        expect(addRowControlBox!.height).toBeCloseTo(addControlThickness, 0);
+        expect(addRowControlBox!.y + halfThickness).toBeCloseTo(Math.round(rowEdge + addControlGap + halfThickness), 1);
 
         await hoverTableControl(page, bodyCell, "add-column");
         const addColumnControl = getVisibleTableControl(page, "add-column");
         const addColumnControlBox = await addColumnControl.boundingBox();
         expect(addColumnControlBox).not.toBeNull();
-        expect(addColumnControlBox!.width).toBeCloseTo(10, 0);
-        expect(addColumnControlBox!.height).toBeCloseTo(visibleGrid.bottom - visibleGrid.top, 0);
-        expect(addColumnControlBox!.x + addColumnControlBox!.width).toBeCloseTo(visibleGrid.right, 0);
+        expect(addColumnControlBox!.x + halfThickness)
+            .toBeCloseTo(Math.round(columnEdge + addControlGap + halfThickness), 1);
+        expect(addColumnControlBox!.y + addColumnControlBox!.height / 2)
+            .toBeCloseTo(Math.round((visibleTable.top + visibleTable.bottom) / 2), 1);
+        expect(addColumnControlBox!.width).toBeCloseTo(addControlThickness, 0);
+        expect(addColumnControlBox!.height).toBeCloseTo(visibleTable.bottom - visibleTable.top, 0);
 
         // 触发显示手柄的表格边缘与手柄之间有间隙，滚轮必须实际命中手柄。
         await addColumnControl.hover();
