@@ -1051,7 +1051,7 @@ test.describe("table editing", () => {
         await expect(table.locator("thead th")).toHaveText(["Quantity", "Item"]);
     });
 
-    test("keeps table add controls outside the table without blocking editor scrolling", async ({
+    test("keeps equal table add controls at the edges without blocking editor scrolling", async ({
         createTestDocument,
         page,
     }) => {
@@ -1090,7 +1090,7 @@ test.describe("table editing", () => {
         await hoverTableControl(page, bodyCell, "add-row");
         const addRowControlBox = await getVisibleTableControl(page, "add-row").boundingBox();
         expect(addRowControlBox).not.toBeNull();
-        const {visibleTable, rowEdge, columnEdge} = await table.locator("table").evaluate(element => {
+        const {visibleTable, rowEdge, columnEdge, nextBlockTop} = await table.locator("table").evaluate(element => {
             const tableBounds = element.getBoundingClientRect();
             const scrollerBounds = element.parentElement!.getBoundingClientRect();
             const editorBounds = element.closest(".protyle-content")!.getBoundingClientRect();
@@ -1104,6 +1104,7 @@ test.describe("table editing", () => {
                 visibleTable: visible,
                 rowEdge: Math.max(tableBounds.bottom, scrollerBounds.bottom),
                 columnEdge: Math.min(visible.right, element.querySelector(":scope > thead")!.getBoundingClientRect().right),
+                nextBlockTop: element.closest('[data-type="NodeTable"]')!.nextElementSibling!.getBoundingClientRect().top,
             };
         });
         const addControlThickness = 16;
@@ -1114,7 +1115,8 @@ test.describe("table editing", () => {
             .toBeCloseTo(Math.round((visibleTable.left + visibleTable.right) / 2), 1);
         expect(addRowControlBox!.width).toBeCloseTo(visibleTable.right - visibleTable.left, 0);
         expect(addRowControlBox!.height).toBeCloseTo(addControlThickness, 0);
-        expect(addRowControlBox!.y + halfThickness).toBeCloseTo(Math.round(rowEdge + addControlGap + halfThickness), 1);
+        expect(nextBlockTop - rowEdge).toBeLessThan(addControlThickness + addControlGap);
+        expect(addRowControlBox!.y + addRowControlBox!.height).toBeCloseTo(Math.floor(nextBlockTop), 1);
 
         await hoverTableControl(page, bodyCell, "add-column");
         const addColumnControl = getVisibleTableControl(page, "add-column");
@@ -1124,7 +1126,7 @@ test.describe("table editing", () => {
             .toBeCloseTo(Math.round(columnEdge + addControlGap + halfThickness), 1);
         expect(addColumnControlBox!.y + addColumnControlBox!.height / 2)
             .toBeCloseTo(Math.round((visibleTable.top + visibleTable.bottom) / 2), 1);
-        expect(addColumnControlBox!.width).toBeCloseTo(addControlThickness, 0);
+        expect(addColumnControlBox!.width).toBeCloseTo(addRowControlBox!.height, 0);
         expect(addColumnControlBox!.height).toBeCloseTo(visibleTable.bottom - visibleTable.top, 0);
 
         // 触发显示手柄的表格边缘与手柄之间有间隙，滚轮必须实际命中手柄。
@@ -1186,6 +1188,38 @@ test.describe("table editing", () => {
         await page.keyboard.insertText("xyzQA");
         await expect(editable).toContainText("xyzQA");
         await expect(bodyRows).toHaveCount(2);
+    });
+
+    test("keeps the last table cell editable and both edge add controls clickable", async ({createTestDocument, page}) => {
+        const {editor} = await createTestDocument("Table Edge Add E2E", [
+            "| Item | Quantity |",
+            "| --- | ---: |",
+            "| Alpha | 1 |",
+            "| Beta | 2 |",
+            "",
+            "Paragraph below the table",
+        ].join("\n"));
+        const table = editor.locator(':scope > [data-type="NodeTable"] table');
+        const rows = table.locator("tbody tr");
+        const columns = table.locator("thead th");
+        const lastCell = rows.last().locator("td").last();
+        await lastCell.click();
+        await expect(lastCell.locator(".table__cell-editor")).toBeVisible();
+        await expect(rows).toHaveCount(2);
+        await expect(columns).toHaveCount(2);
+        await page.keyboard.press("Escape");
+
+        const firstCell = rows.first().locator("td").first();
+        await hoverTableControl(page, firstCell, "add-row");
+        await getVisibleTableControl(page, "add-row").click();
+        await expect(rows).toHaveCount(3);
+        await expect(columns).toHaveCount(2);
+
+        await hoverTableControl(page, firstCell, "add-column");
+        await getVisibleTableControl(page, "add-column").click();
+        await expect(columns).toHaveCount(3);
+        await expect(rows).toHaveCount(3);
+        await expect(editor.locator(':scope > [data-type="NodeParagraph"]')).toHaveText("Paragraph below the table");
     });
 
     test("uses consistent small corners for tables and table controls", async ({
