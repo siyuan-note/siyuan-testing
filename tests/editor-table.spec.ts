@@ -1088,7 +1088,8 @@ test.describe("table editing", () => {
         expect(columnControlBox!.height).toBeCloseTo(16, 0);
 
         await hoverTableControl(page, bodyCell, "add-row");
-        const addRowControlBox = await getVisibleTableControl(page, "add-row").boundingBox();
+        const addRowControl = getVisibleTableControl(page, "add-row");
+        const addRowControlBox = await addRowControl.boundingBox();
         expect(addRowControlBox).not.toBeNull();
         const {visibleTable, rowEdge, columnEdge, nextBlockTop} = await table.locator("table").evaluate(element => {
             const tableBounds = element.getBoundingClientRect();
@@ -1117,6 +1118,18 @@ test.describe("table editing", () => {
         expect(addRowControlBox!.height).toBeCloseTo(addControlThickness, 0);
         expect(nextBlockTop - rowEdge).toBeLessThan(addControlThickness + addControlGap);
         expect(addRowControlBox!.y + addRowControlBox!.height).toBeCloseTo(Math.floor(nextBlockTop), 1);
+        expect(Math.min(addRowControlBox!.y + addRowControlBox!.height, visibleTable.bottom)
+            - Math.max(addRowControlBox!.y, visibleTable.top)).toBeGreaterThan(0);
+
+        // 与表格重叠时，悬停底色也必须挡住下面的表格边框。
+        await addRowControl.hover();
+        await expect(addRowControl).toHaveCSS("background-image", /linear-gradient\(/);
+        await expect.poll(() => addRowControl.evaluate(button => {
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            ctx.fillStyle = getComputedStyle(button).backgroundColor;
+            ctx.fillRect(0, 0, 1, 1);
+            return ctx.getImageData(0, 0, 1, 1).data[3];
+        })).toBe(255);
 
         await hoverTableControl(page, bodyCell, "add-column");
         const addColumnControl = getVisibleTableControl(page, "add-column");
@@ -1131,6 +1144,7 @@ test.describe("table editing", () => {
 
         // 触发显示手柄的表格边缘与手柄之间有间隙，滚轮必须实际命中手柄。
         await addColumnControl.hover();
+        await expect(addColumnControl).toHaveCSS("background-image", "none");
         const content = editor.locator(
             "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' protyle-content ')][1]",
         );
@@ -1203,22 +1217,41 @@ test.describe("table editing", () => {
         const rows = table.locator("tbody tr");
         const columns = table.locator("thead th");
         const lastCell = rows.last().locator("td").last();
+        const tableHeightHandle = page.locator(".protyle-table-control__table-height:visible");
+        const visibleConflicts = page.locator([
+            ".protyle-table-control__table-height:visible",
+            ".protyle-table-control__height:visible",
+            '.protyle-table-control [data-type="cell"]:visible',
+            ".protyle-table-control__height-guide:visible",
+            ".protyle-table-control__width-guide:visible",
+        ].join(", "));
+        const tableWithHeight = editor.locator(':scope > [data-type="NodeTable"][custom-sy-table-height]');
+
+        await lastCell.hover();
+        await expect(tableHeightHandle).toHaveCount(1);
+        await hoverTableControl(page, lastCell, "add-row");
+        await expect(visibleConflicts).toHaveCount(0);
         await lastCell.click();
         await expect(lastCell.locator(".table__cell-editor")).toBeVisible();
+        await expect(tableHeightHandle).toHaveCount(1);
         await expect(rows).toHaveCount(2);
         await expect(columns).toHaveCount(2);
         await page.keyboard.press("Escape");
 
         const firstCell = rows.first().locator("td").first();
         await hoverTableControl(page, firstCell, "add-row");
+        await expect(visibleConflicts).toHaveCount(0);
         await getVisibleTableControl(page, "add-row").click();
         await expect(rows).toHaveCount(3);
         await expect(columns).toHaveCount(2);
+        await expect(tableWithHeight).toHaveCount(0);
 
         await hoverTableControl(page, firstCell, "add-column");
+        await expect(visibleConflicts).toHaveCount(0);
         await getVisibleTableControl(page, "add-column").click();
         await expect(columns).toHaveCount(3);
         await expect(rows).toHaveCount(3);
+        await expect(tableWithHeight).toHaveCount(0);
         await expect(editor.locator(':scope > [data-type="NodeParagraph"]')).toHaveText("Paragraph below the table");
     });
 
