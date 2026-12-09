@@ -1096,11 +1096,14 @@ test.describe("table editing", () => {
         expect(addRowControlBox!.height).toBeCloseTo(16, 0);
 
         await hoverTableControl(page, bodyCell, "add-column");
-        const addColumnControlBox = await getVisibleTableControl(page, "add-column").boundingBox();
+        const addColumnControl = getVisibleTableControl(page, "add-column");
+        const addColumnControlBox = await addColumnControl.boundingBox();
         expect(addColumnControlBox).not.toBeNull();
         expect(addColumnControlBox!.width).toBeCloseTo(16, 0);
         expect(addColumnControlBox!.height).toBeCloseTo(tableBox!.height, 0);
 
+        // 触发显示手柄的表格边缘与手柄之间有间隙，滚轮必须实际命中手柄。
+        await addColumnControl.hover();
         const content = editor.locator(
             "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' protyle-content ')][1]",
         );
@@ -1109,7 +1112,7 @@ test.describe("table editing", () => {
             scrollHeight: element.scrollHeight,
             scrollTop: element.scrollTop,
         }));
-        expect(scrollState.scrollHeight).toBeGreaterThan(scrollState.clientHeight);
+        expect(scrollState.scrollHeight - scrollState.clientHeight).toBeGreaterThan(scrollState.scrollTop);
         await page.mouse.wheel(0, 240);
         await expect.poll(() => content.evaluate(element => element.scrollTop))
             .toBeGreaterThan(scrollState.scrollTop);
