@@ -1,4 +1,4 @@
-import {expect, Page} from "@playwright/test";
+import {expect, Page, Request} from "@playwright/test";
 import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import path from "node:path";
@@ -70,8 +70,39 @@ export const validateTestTarget = async (api: SiyuanAPI, baseURL: string) => {
 export const openWorkspace = async (page: Page, path = "/") => {
     const frontend = process.env.SIYUAN_ELECTRON_APP_DIR ? "app" : "desktop";
     const target = path === "/" || path.startsWith("/?") ? `/stage/build/${frontend}/${path.slice(1)}` : path;
-    await page.goto(process.env.SIYUAN_ELECTRON_ORIGIN ?
-        new URL(target, process.env.SIYUAN_ELECTRON_ORIGIN).href : target);
+    const url = new URL(target, process.env.SIYUAN_ELECTRON_ORIGIN || getBaseURL());
+    const stylesheetFailures = new Map<string, string>();
+    const onFailed = (request: Request) => {
+        const failedURL = new URL(request.url());
+        const error = request.failure()?.errorText;
+        if (failedURL.origin === url.origin && request.resourceType() === "stylesheet" &&
+            /^\/stage\/build\/(?:desktop|app)\/base\.[^/]+\.css$/.test(failedURL.pathname) &&
+            error && ["net::ERR_NO_BUFFER_SPACE", "net::ERR_CONNECTION_RESET"].includes(error)) {
+            stylesheetFailures.set(failedURL.pathname, error);
+        }
+    };
+    page.on("requestfailed", onFailed);
+    try {
+        await page.goto(url.href);
+        if (stylesheetFailures.size) {
+            console.warn("[siyuan-testing] Retrying workspace navigation after a transient base stylesheet failure",
+                [...stylesheetFailures]);
+            const failedStylesheets = [...stylesheetFailures.keys()];
+            stylesheetFailures.clear();
+            await page.goto(url.href);
+            const missingStylesheets = await page.evaluate(paths => {
+                const loaded = new Set(Array.from(document.styleSheets, sheet => sheet.href));
+                return paths.filter(path => !loaded.has(new URL(path, location.origin).href));
+            }, failedStylesheets);
+            if (stylesheetFailures.size || missingStylesheets.length) {
+                throw new Error(`Workspace base stylesheet failed after one reload: ${JSON.stringify({
+                    failures: [...stylesheetFailures], missing: missingStylesheets,
+                })}`);
+            }
+        }
+    } finally {
+        page.off("requestfailed", onFailed);
+    }
     await expect(page.locator("#barSearch")).toBeVisible({timeout: 30000});
     await expect.poll(async () => {
         try {
